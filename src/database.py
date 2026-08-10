@@ -42,6 +42,16 @@ class SQLiteSandbox:
         except Exception as error:
             return None, str(error)
 
+    def run_with_columns(self, sql: str):
+        # Like execute(), but also returns the column names. The web API uses this
+        # to label the result table; the agent loop doesn't need the names.
+        try:
+            cursor = self._connection.execute(sql)
+            columns = [d[0] for d in cursor.description] if cursor.description else []
+            return columns, cursor.fetchall(), None
+        except Exception as error:
+            return [], [], str(error)
+
     def close(self):
         self._connection.close()
 
