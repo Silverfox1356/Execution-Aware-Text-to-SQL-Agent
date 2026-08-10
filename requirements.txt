@@ -1,0 +1,18 @@
+# LLM orchestration. Ollama = local/offline; Groq = cloud free tier (Llama-3 8B).
+langchain-core>=0.3
+langchain-ollama>=0.2
+langchain-groq>=0.2
+
+# Dataset
+datasets>=2.19
+
+# Database sandbox (Postgres backend; SQLite is stdlib)
+psycopg2-binary>=2.9
+
+# Config, analysis, and plotting for the benchmark
+python-dotenv>=1.0
+pandas>=2.2
+matplotlib>=3.8
+
+# Tests
+pytest>=8.0

@@ -1,0 +1,49 @@
+"""Everything you can tune lives here or in .env, so nothing is hard-coded deeper in."""
+
+import os
+
+from dotenv import load_dotenv
+
+load_dotenv()
+
+
+def _as_bool(value: str) -> bool:
+    return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+# Database sandbox. Empty DATABASE_URL means "use local SQLite".
+DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
+
+# Which model backend to use: "auto", "groq", "ollama", or "mock".
+# "auto" uses Groq if there's an API key, then a local Ollama, then the mock.
+LLM_PROVIDER = os.getenv("LLM_PROVIDER", "auto").strip().lower()
+
+# Groq's free cloud tier. Runs Llama-3 8B with nothing to download.
+GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
+GROQ_MODEL = os.getenv("GROQ_MODEL", "llama-3.1-8b-instant")
+
+# Local model through Ollama.
+OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://localhost:11434")
+OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "llama3")
+
+# How many times the agent may retry a query before giving up.
+MAX_ATTEMPTS = int(os.getenv("MAX_ATTEMPTS", "3"))
+
+# Self-consistency: on the first try, ask for N queries, run them all, and keep the
+# answer most of them agree on. Set to 1 to turn it off (the default).
+SELF_CONSISTENCY_N = int(os.getenv("SELF_CONSISTENCY_N", "1"))
+SELF_CONSISTENCY_TEMPERATURE = float(os.getenv("SELF_CONSISTENCY_TEMPERATURE", "0.7"))
+
+# Benchmark.
+BENCHMARK_SIZE = int(os.getenv("BENCHMARK_SIZE", "100"))
+DATASET_NAME = "gretelai/synthetic_text_to_sql"
+
+# Tacked onto output filenames so separate runs don't clobber each other.
+RUN_LABEL = os.getenv("RUN_LABEL", "").strip()
+
+# Comma-separated sql_complexity values to keep, e.g. "subqueries,window functions".
+# Leave empty to use every example.
+COMPLEXITY_FILTER = {c.strip() for c in os.getenv("COMPLEXITY_FILTER", "").split(",") if c.strip()}
+
+# Benchmark output goes here (this folder is gitignored).
+RESULTS_DIR = os.path.join(os.path.dirname(__file__), "results")
