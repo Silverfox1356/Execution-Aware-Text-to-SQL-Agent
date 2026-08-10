@@ -53,7 +53,3 @@ COMPLEXITY_FILTER = {c.strip() for c in os.getenv("COMPLEXITY_FILTER", "").split
 
 # Benchmark output goes here (this folder is gitignored).
 RESULTS_DIR = os.path.join(os.path.dirname(__file__), "results")
-
-# Which origins the web API accepts requests from. "*" allows any (fine for a demo);
-# set it to your frontend's URL in production.
-CORS_ORIGINS = [o.strip() for o in os.getenv("CORS_ORIGINS", "*").split(",") if o.strip()]

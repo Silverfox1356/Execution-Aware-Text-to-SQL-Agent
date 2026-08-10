@@ -14,9 +14,8 @@ python-dotenv>=1.0
 pandas>=2.2
 matplotlib>=3.8
 
-# Web API (for the frontend)
-fastapi>=0.110
-uvicorn>=0.29
+# Web UI
+streamlit>=1.43
 
 # Tests
 pytest>=8.0

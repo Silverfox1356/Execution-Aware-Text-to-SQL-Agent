@@ -73,24 +73,26 @@ python main.py --index 7
 # Run the benchmark (writes results/ : csv, summary.json, improvement.png)
 python benchmark.py
 
-# Web API (for a frontend): serves at http://localhost:8000, docs at /docs
-uvicorn api:app --reload
+# Web UI: opens in your browser
+streamlit run streamlit_app.py
 
 # Tests (offline, no model or DB needed)
 pytest
 ```
 
-## Web API and frontend
+## Web UI
 
-[api.py](api.py) exposes the agent over HTTP so a web UI can use it. You send a
-question with either a built-in `sample_id` or your own `setup_sql`, and get back the
-full reflection trace (every attempt and its error), the final query, and the result
-table. Each request runs in its own throwaway in-memory SQLite database.
+[streamlit_app.py](streamlit_app.py) is a small browser app for the agent. Pick a
+built-in sample or paste your own `CREATE TABLE` + `INSERT` SQL, ask a question, and
+watch it work: the schema, every attempt with its database error, the final query,
+and the result table. Each run happens in a throwaway in-memory SQLite database.
 
-- `GET /health`, `GET /samples`, `POST /solve` - see [frontend_prompt.md](frontend_prompt.md)
-  for the request/response shapes.
-- [frontend_prompt.md](frontend_prompt.md) also has a ready-to-paste prompt for
-  building the React UI in Lovable, and notes on deploying the backend.
+```bash
+streamlit run streamlit_app.py
+```
+
+Deploy it free on [Streamlit Community Cloud](https://streamlit.io/cloud): point it
+at this repo and `streamlit_app.py`, and add `GROQ_API_KEY` under the app's secrets.
 
 ## Metrics
 
@@ -152,7 +154,7 @@ The failure analysis behind these numbers is in `analyze_failures.py`.
 ```
 config.py            all tunables (reads .env)
 main.py              single-example demo with the full trace
-api.py               FastAPI backend for a web frontend (/samples, /solve)
+streamlit_app.py     browser UI: ask a question, watch the loop, see the result
 benchmark.py         runs N examples, computes metrics, writes results/ + chart
 analyze_failures.py  buckets WHY Data Match fails (re-runs saved SQL, no LLM calls)
 src/
