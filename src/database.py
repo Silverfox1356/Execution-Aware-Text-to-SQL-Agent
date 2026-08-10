@@ -9,6 +9,7 @@ example's tables and rows, and execute() returns (rows, error) with one of them 
 to None. That error string is what the reflection loop reacts to.
 """
 
+import re
 import sqlite3
 
 import config
@@ -43,6 +44,64 @@ class SQLiteSandbox:
 
     def close(self):
         self._connection.close()
+
+
+def _split_columns(body: str) -> list[str]:
+    # Split a column list on commas, but not the commas inside things like
+    # VARCHAR(255) or DECIMAL(10, 2).
+    parts, depth, current = [], 0, ""
+    for char in body:
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+        if char == "," and depth == 0:
+            parts.append(current)
+            current = ""
+        else:
+            current += char
+    if current.strip():
+        parts.append(current)
+    return parts
+
+
+def _text_columns(schema: str):
+    """Yield (table, column) for every text-typed column in the CREATE statements."""
+    text_types = ("TEXT", "VARCHAR", "CHAR", "STRING")
+    for statement in schema.split(";"):
+        match = re.match(r"\s*CREATE TABLE\s+([^\s(]+)\s*\((.*)\)\s*$",
+                         statement, re.IGNORECASE | re.DOTALL)
+        if not match:
+            continue
+        table = match.group(1)
+        for column_def in _split_columns(match.group(2)):
+            tokens = column_def.split()
+            if len(tokens) < 2:
+                continue
+            column, column_type = tokens[0].strip('"'), " ".join(tokens[1:]).upper()
+            if any(t in column_type for t in text_types):
+                yield table, column
+
+
+def value_hints(sandbox, schema: str, max_distinct: int) -> str:
+    """Build a few '-- table.column values: ...' lines listing the real values of
+    small text columns, so the model doesn't have to guess how a literal is spelled.
+
+    We only list a column if it has a handful of distinct values (a category like
+    region or status). Columns with lots of values, like names, are skipped -
+    listing five sample names would just mislead the model.
+    """
+    lines = []
+    for table, column in _text_columns(schema):
+        rows, error = sandbox.execute(
+            f"SELECT DISTINCT {column} FROM {table} LIMIT {max_distinct + 1}")
+        if error or not rows:
+            continue
+        values = [r[0] for r in rows if r[0] is not None]
+        if 0 < len(values) <= max_distinct:
+            shown = ", ".join(repr(str(v)) for v in values)
+            lines.append(f"-- {table}.{column} values: {shown}")
+    return "\n".join(lines)
 
 
 class PostgresSandbox:

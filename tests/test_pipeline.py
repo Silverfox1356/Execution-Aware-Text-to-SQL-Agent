@@ -5,7 +5,7 @@ fake generator that returns canned queries, so we can pin down exactly how the l
 behaves when queries fail.
 """
 
-from src import agent
+from src import agent, database
 from src.database import SQLiteSandbox
 from src.dataset import Example
 
@@ -63,6 +63,21 @@ def test_rows_match_normalizes_numeric_types():
 
 def test_rows_match_detects_difference():
     assert not agent.rows_match([("apple", 5)], [("apple", 6)])
+
+
+def test_value_hints_lists_small_columns_and_skips_big_ones():
+    sandbox = SQLiteSandbox()
+    sandbox.load_schema(
+        "CREATE TABLE sales (id INT, region TEXT, note TEXT);"
+        "INSERT INTO sales VALUES (1,'North','a'),(2,'South','b'),(3,'North','c');"
+    )
+    schema = "CREATE TABLE sales (id INT, region TEXT, note TEXT);"
+    hints = database.value_hints(sandbox, schema, max_distinct=2)
+
+    # region has 2 distinct values, so it's listed with the real spelling.
+    assert "region" in hints and "'North'" in hints and "'South'" in hints
+    # note has 3 distinct values (over the limit), so it's left out.
+    assert "note" not in hints
 
 
 def test_loop_recovers_after_errors():

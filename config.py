@@ -29,6 +29,12 @@ OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "llama3")
 # How many times the agent may retry a query before giving up.
 MAX_ATTEMPTS = int(os.getenv("MAX_ATTEMPTS", "3"))
 
+# Show the model the real values of small text columns (region, status, ...) so it
+# stops guessing string literals wrong. HINT_MAX_DISTINCT caps how many distinct
+# values a column can have before we consider it too big to be worth listing.
+DATA_VALUE_HINTS = _as_bool(os.getenv("DATA_VALUE_HINTS", "true"))
+HINT_MAX_DISTINCT = int(os.getenv("HINT_MAX_DISTINCT", "20"))
+
 # Self-consistency: on the first try, ask for N queries, run them all, and keep the
 # answer most of them agree on. Set to 1 to turn it off (the default).
 SELF_CONSISTENCY_N = int(os.getenv("SELF_CONSISTENCY_N", "1"))

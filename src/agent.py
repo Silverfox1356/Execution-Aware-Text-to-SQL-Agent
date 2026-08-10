@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 
 import config
+from src import database
 
 
 @dataclass
@@ -48,15 +49,23 @@ def run_agent(example, sandbox, generator, max_attempts: int = None,
         result.setup_failed = True
         return result
 
+    # Optionally append the real values of small text columns to the schema, so the
+    # model spells string literals the way they actually appear in the data.
+    schema = example.schema
+    if config.DATA_VALUE_HINTS:
+        hints = database.value_hints(sandbox, example.schema, config.HINT_MAX_DISTINCT)
+        if hints:
+            schema = f"{example.schema}\n\n{hints}"
+
     self_consistency_n = self_consistency_n or config.SELF_CONSISTENCY_N
     previous_sql, error = None, None
 
     for attempt_index in range(max_attempts):
         if attempt_index == 0 and self_consistency_n > 1:
             sql, rows, error = _self_consistent_attempt(
-                example, sandbox, generator, self_consistency_n)
+                example, sandbox, generator, schema, self_consistency_n)
         else:
-            sql = generator.generate(example.question, example.schema, previous_sql, error)
+            sql = generator.generate(example.question, schema, previous_sql, error)
             rows, error = sandbox.execute(sql)
         result.attempts.append(Attempt(sql=sql, error=error))
 
@@ -74,10 +83,10 @@ def run_agent(example, sandbox, generator, max_attempts: int = None,
     return result
 
 
-def _self_consistent_attempt(example, sandbox, generator, n):
+def _self_consistent_attempt(example, sandbox, generator, schema, n):
     """Ask for n queries, run them all, and go with the answer most of them agree on.
     If none of them run, return the last error so the revision loop can take over."""
-    candidates = generator.sample(example.question, example.schema, n)
+    candidates = generator.sample(example.question, schema, n)
 
     votes = Counter()
     winners = {}  # result key -> (sql, rows)

@@ -35,6 +35,10 @@ question + schema
 - **Sandbox**: in-memory SQLite by default (no setup). Set `DATABASE_URL` to a Neon
   Postgres connection string to run against Neon instead. Each example gets a fresh,
   isolated schema.
+- **Data-value hints**: before generating, the agent lists the real values of small
+  text columns (region, status, type, ...) alongside the schema, so the model spells
+  string literals the way they actually appear in the data. Toggle with
+  `DATA_VALUE_HINTS`; see the Results section for the +8-point Data Match effect.
 - **Dataset**: [Gretel synthetic Text-to-SQL](https://huggingface.co/datasets/gretelai/synthetic_text_to_sql).
   Every example ships its own `CREATE TABLE` + `INSERT` and a ground-truth query.
 
@@ -92,6 +96,7 @@ queries use Postgres-only SQL); that fair denominator is `n` below.
 | --- | --- | --- | --- | --- |
 | Llama-3.1-**8B** | 85.6% | 86.6% | 56.3% (n=87) | 13.4% |
 | 8B + self-consistency (N=3) | 87.6% | 87.6% | 54.0% (n=87) | 12.4% |
+| **8B + data-value hints** | 85.6% | 87.6% | **64.4%** (n=87) | 12.4% |
 | Llama-3.3-**70B** | 86.6% | **93.8%** | **67.5%** (n=83) | 6.2% |
 
 ![Model comparison](assets/model_comparison.png)
@@ -108,12 +113,18 @@ execution errors the loop exists to fix. (Reproduce with the `COMPLEXITY_FILTER`
    of the time but only ~56% of those return the *right rows*. Execution-awareness is
    a cheap deterministic guardrail against crashes; it does **not** guarantee semantic
    correctness. That gap (Data Match) is the real open problem.
-2. **The reflection loop pays off most where SQL is hard** (+1 pt overall, +7 pts on
+2. **Showing the model the actual data closes most of that gap.** The failure analysis
+   found the model was guessing string literals wrong (e.g. `'biosensor development'`
+   vs. the stored `'Biosensor Development'`). Listing the real values of small text
+   columns in the prompt lifted 8B Data Match **56.3% -> 64.4%** (+8 pts) - nearly
+   matching the 70B, for the price of one extra `SELECT DISTINCT` per column. On by
+   default (`DATA_VALUE_HINTS`).
+3. **The reflection loop pays off most where SQL is hard** (+1 pt overall, +7 pts on
    complex queries) - it can only help when the database actually errors.
-3. **Model size beat every prompt/decoding trick.** Moving 8B -> 70B added +7 pts
-   execution-aware and +11 pts data match, and halved escalations - the single
-   biggest lever, at the cost of the local/zero-cost story.
-4. **Negative results, kept for honesty:** (a) A longer prompt with explicit rules
+4. **Model size beat the decoding tricks.** Moving 8B -> 70B added +7 pts
+   execution-aware and +11 pts data match, and halved escalations - though the value
+   hints got the cheap 8B most of the way there.
+5. **Negative results, kept for honesty:** (a) A longer prompt with explicit rules
    *lowered* 8B accuracy (it confused the small model) and was reverted. (b)
    Self-consistency (sample 3, majority-vote) barely moved execution and slightly
    *hurt* data match at 3x the API cost - it votes for the *popular* result, not the
