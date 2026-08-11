@@ -48,6 +48,23 @@ def get_table_data(setup_sql):
         sandbox.close()
 
 
+def render_data_preview(setup_sql, max_rows=50):
+    """Show the rows in each table, so you can see what the query runs against."""
+    preview = get_table_data(setup_sql)
+    if preview is None:
+        st.caption("Couldn't preview the data - the schema didn't load on SQLite.")
+        return
+    for table, (columns, rows) in preview.items():
+        st.caption(f"{table} ({len(rows)} rows)")
+        if rows:
+            st.dataframe(pd.DataFrame(rows[:max_rows], columns=columns),
+                         width="stretch", hide_index=True)
+            if len(rows) > max_rows:
+                st.caption(f"showing the first {max_rows} of {len(rows)} rows")
+        else:
+            st.caption("(empty)")
+
+
 def solve(example):
     """Run the agent and pull back the columns and rows for the final query."""
     sandbox = SQLiteSandbox()
@@ -102,38 +119,39 @@ if mode == "Use a sample":
     st.code(base.schema, language="sql")
 
     st.markdown("**Data**")
-    preview = get_table_data(base.setup_sql)
-    if not preview:
-        st.caption("Couldn't preview the data for this example.")
-    else:
-        for table, (columns, rows) in preview.items():
-            st.caption(f"{table} ({len(rows)} rows)")
-            if rows:
-                st.dataframe(pd.DataFrame(rows, columns=columns),
-                             width="stretch", hide_index=True)
-            else:
-                st.caption("(empty)")
+    render_data_preview(base.setup_sql)
 
     question = st.text_input("Question", value=base.question)
     if question.strip():
         example = Example(base.id, base.domain, question.strip(),
                           base.schema, base.setup_sql, base.gold_sql)
 else:
-    setup_sql = st.text_area(
-        "Schema and data (SQLite syntax)",
-        height=220,
-        placeholder="CREATE TABLE employees (id INT, name TEXT, dept TEXT, salary INT);\n"
-                    "INSERT INTO employees VALUES\n"
-                    "  (1, 'Ana', 'Engineering', 120000),\n"
-                    "  (2, 'Bo', 'Engineering', 100000),\n"
-                    "  (3, 'Cy', 'Sales', 90000);",
-    )
-    st.caption(
-        "Paste your `CREATE TABLE` statements **and** `INSERT` statements to fill "
-        "them with data. End each statement with a semicolon. That's all - no file "
-        "upload, and the tables live only for this run."
-    )
-    question = st.text_input("Question", placeholder="e.g. average salary per department")
+    uploaded = st.file_uploader("Upload a .sql file (CREATE TABLE + INSERT)", type=["sql"])
+    if uploaded is not None:
+        setup_sql = uploaded.getvalue().decode("utf-8", errors="ignore")
+        st.caption(f"Loaded **{uploaded.name}** ({len(setup_sql):,} characters).")
+        with st.expander("Show the uploaded SQL"):
+            st.code(setup_sql, language="sql")
+    else:
+        setup_sql = st.text_area(
+            "...or paste schema and data (SQLite syntax)",
+            height=220,
+            placeholder="CREATE TABLE employees (id INT, name TEXT, dept TEXT, salary INT);\n"
+                        "INSERT INTO employees VALUES\n"
+                        "  (1, 'Ana', 'Engineering', 120000),\n"
+                        "  (2, 'Bo', 'Engineering', 100000),\n"
+                        "  (3, 'Cy', 'Sales', 90000);",
+        )
+        st.caption(
+            "Paste `CREATE TABLE` statements **and** `INSERT` statements, each ending "
+            "with a semicolon. The tables live only for this run."
+        )
+
+    if setup_sql.strip():
+        st.markdown("**Data**")
+        render_data_preview(setup_sql)
+
+    question = st.text_input("Question", placeholder="e.g. revenue per product category")
     if setup_sql.strip() and question.strip():
         example = Example("custom", "custom", question.strip(),
                           _schema_only(setup_sql), setup_sql, "")
