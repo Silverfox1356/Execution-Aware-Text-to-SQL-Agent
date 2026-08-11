@@ -5,10 +5,12 @@ Run it with:  streamlit run streamlit_app.py
 """
 
 import re
+import time
 
 import pandas as pd
 import streamlit as st
 
+import config
 from src import agent, dataset
 from src.database import SQLiteSandbox
 from src.dataset import Example, _schema_only
@@ -16,9 +18,23 @@ from src.llm import SQLGenerator
 
 st.set_page_config(page_title="Execution-Aware Text-to-SQL", page_icon="🛠️", layout="centered")
 
+# Groq models the sidebar lets you switch between: fast-but-small vs slow-but-better.
+MODELS = {
+    "Llama-3.1 8B (fast)": "llama-3.1-8b-instant",
+    "Llama-3.3 70B (accurate)": "llama-3.3-70b-versatile",
+}
+
+# Starter questions for the e-commerce dataset in examples/ecommerce.sql.
+EXAMPLE_QUESTIONS = [
+    "Total revenue per product category for completed orders",
+    "Top 5 customers by total amount spent",
+    "Which products have never been ordered?",
+    "Average order value per city",
+]
+
 
 @st.cache_resource
-def get_generator():
+def get_generator(model_id):
     return SQLGenerator()
 
 
@@ -48,7 +64,7 @@ def get_table_data(setup_sql):
         sandbox.close()
 
 
-def render_data_preview(setup_sql, max_rows=50):
+def render_data_preview(setup_sql, max_rows=10):
     """Show the rows in each table, so you can see what the query runs against."""
     preview = get_table_data(setup_sql)
     if preview is None:
@@ -65,11 +81,11 @@ def render_data_preview(setup_sql, max_rows=50):
             st.caption("(empty)")
 
 
-def solve(example):
+def solve(example, max_attempts):
     """Run the agent and pull back the columns and rows for the final query."""
     sandbox = SQLiteSandbox()
     try:
-        result = agent.run_agent(example, sandbox, generator)
+        result = agent.run_agent(example, sandbox, generator, max_attempts=max_attempts)
         columns, rows, data_match = [], [], None
         if result.success:
             columns, rows, _ = sandbox.run_with_columns(result.final_sql)
@@ -82,21 +98,29 @@ def solve(example):
         sandbox.close()
 
 
-generator = get_generator()
+def use_question(text):
+    st.session_state["question_box"] = text
+
 
 st.title("Execution-Aware Text-to-SQL")
 st.caption("Watch the agent write SQL, run it against a database, and fix its own mistakes.")
 
 with st.sidebar:
     st.subheader("Setup")
-    st.write(f"**Model:** {generator.name}")
+    model_label = st.selectbox("Model", list(MODELS))
+    max_attempts = st.slider("Max attempts", 1, 5, config.MAX_ATTEMPTS)
     st.write("**Database:** in-memory SQLite")
-    st.write(f"**Max attempts:** {agent.config.MAX_ATTEMPTS}")
-    st.divider()
-    st.caption(
-        "Every run happens in a throwaway database that's created for the request "
-        "and thrown away after. Nothing you enter is saved."
-    )
+
+config.GROQ_MODEL = MODELS[model_label]
+generator = get_generator(config.GROQ_MODEL)
+st.sidebar.caption(f"Active backend: {generator.name}")
+if generator.backend != "groq":
+    st.sidebar.caption("The model picker only affects the Groq backend.")
+st.sidebar.divider()
+st.sidebar.caption(
+    "Every run happens in a throwaway database that's created for the request "
+    "and thrown away after. Nothing you enter is saved."
+)
 
 mode = st.radio(
     "Input mode",
@@ -121,7 +145,12 @@ if mode == "Use a sample":
     st.markdown("**Data**")
     render_data_preview(base.setup_sql)
 
-    question = st.text_input("Question", value=base.question)
+    # Prefill the question box with the sample's own question when the sample changes.
+    if st.session_state.get("last_sample") != index:
+        st.session_state["question_box"] = base.question
+        st.session_state["last_sample"] = index
+
+    question = st.text_input("Question", key="question_box")
     if question.strip():
         example = Example(base.id, base.domain, question.strip(),
                           base.schema, base.setup_sql, base.gold_sql)
@@ -150,23 +179,42 @@ else:
     if setup_sql.strip():
         st.markdown("**Data**")
         render_data_preview(setup_sql)
+        st.caption("Try one (fits the sample e-commerce dataset):")
+        button_cols = st.columns(2)
+        for i, suggestion in enumerate(EXAMPLE_QUESTIONS):
+            button_cols[i % 2].button(suggestion, key=f"suggest_{i}", width="stretch",
+                                      on_click=use_question, args=(suggestion,))
 
-    question = st.text_input("Question", placeholder="e.g. revenue per product category")
+    question = st.text_input("Question", key="question_box",
+                             placeholder="e.g. revenue per product category")
     if setup_sql.strip() and question.strip():
         example = Example("custom", "custom", question.strip(),
                           _schema_only(setup_sql), setup_sql, "")
 
-run = st.button("Run", type="primary", width="stretch", disabled=example is None)
-
-if run and example is not None:
+if st.button("Run", type="primary", width="stretch", key="run", disabled=example is None):
+    start = time.perf_counter()
     with st.spinner("Generating and testing SQL..."):
-        result, columns, rows, data_match = solve(example)
+        result, columns, rows, data_match = solve(example, max_attempts)
+    # Keep the result in session state so it survives later button clicks
+    # (downloading a CSV, picking a suggestion) instead of vanishing on rerun.
+    st.session_state["last_run"] = {
+        "result": result, "columns": columns, "rows": rows,
+        "data_match": data_match, "seconds": time.perf_counter() - start,
+    }
+
+last_run = st.session_state.get("last_run")
+if last_run:
+    result = last_run["result"]
+    rows, columns = last_run["rows"], last_run["columns"]
 
     if result.setup_failed:
         st.error("Couldn't load that schema. Check the CREATE TABLE and INSERT statements.")
         st.stop()
 
     st.divider()
+    tail = f"{len(rows)} row(s)" if result.success else "escalated"
+    st.caption(f"⏱ {last_run['seconds']:.1f}s · {len(result.attempts)} attempt(s) · {tail}")
+
     st.subheader("Reflection loop")
     for number, attempt in enumerate(result.attempts, start=1):
         with st.container(border=True):
@@ -182,16 +230,18 @@ if run and example is not None:
         st.subheader("Result")
         st.code(result.final_sql, language="sql")
 
-        if data_match is True:
+        if last_run["data_match"] is True:
             st.success("Matches the expected answer.")
-        elif data_match is False:
+        elif last_run["data_match"] is False:
             st.warning("Runs, but returns different rows than the expected answer.")
         else:
             st.caption("No reference answer to compare against.")
 
         if rows:
-            st.dataframe(pd.DataFrame(rows, columns=columns),
-                         width="stretch", hide_index=True)
+            table = pd.DataFrame(rows, columns=columns)
+            st.dataframe(table, width="stretch", hide_index=True)
+            st.download_button("Download CSV", table.to_csv(index=False).encode("utf-8"),
+                               "result.csv", "text/csv")
         else:
             st.info("The query ran but returned no rows.")
     else:
