@@ -4,6 +4,8 @@ question, and watch the agent write SQL, run it, and fix its own errors.
 Run it with:  streamlit run streamlit_app.py
 """
 
+import re
+
 import pandas as pd
 import streamlit as st
 
@@ -23,6 +25,27 @@ def get_generator():
 @st.cache_data(show_spinner="Loading examples...")
 def get_samples():
     return dataset.load_examples(30)
+
+
+@st.cache_data(show_spinner=False)
+def get_table_data(setup_sql):
+    """Load an example's tables and return the rows in each, for the data preview.
+    Returns None if the schema can't be loaded on SQLite."""
+    sandbox = SQLiteSandbox()
+    try:
+        try:
+            sandbox.load_schema(setup_sql)
+        except Exception:
+            return None
+        tables = re.findall(r'CREATE TABLE\s+["\']?([^\s("\']+)', setup_sql, re.IGNORECASE)
+        preview = {}
+        for table in tables:
+            columns, rows, error = sandbox.run_with_columns(f"SELECT * FROM {table}")
+            if error is None:
+                preview[table] = (columns, rows)
+        return preview
+    finally:
+        sandbox.close()
 
 
 def solve(example):
@@ -77,16 +100,38 @@ if mode == "Use a sample":
     base = samples[index]
     st.markdown("**Schema**")
     st.code(base.schema, language="sql")
+
+    st.markdown("**Data**")
+    preview = get_table_data(base.setup_sql)
+    if not preview:
+        st.caption("Couldn't preview the data for this example.")
+    else:
+        for table, (columns, rows) in preview.items():
+            st.caption(f"{table} ({len(rows)} rows)")
+            if rows:
+                st.dataframe(pd.DataFrame(rows, columns=columns),
+                             width="stretch", hide_index=True)
+            else:
+                st.caption("(empty)")
+
     question = st.text_input("Question", value=base.question)
     if question.strip():
         example = Example(base.id, base.domain, question.strip(),
                           base.schema, base.setup_sql, base.gold_sql)
 else:
     setup_sql = st.text_area(
-        "Schema and data (CREATE TABLE and INSERT statements)",
-        height=200,
+        "Schema and data (SQLite syntax)",
+        height=220,
         placeholder="CREATE TABLE employees (id INT, name TEXT, dept TEXT, salary INT);\n"
-                    "INSERT INTO employees VALUES (1, 'Ana', 'Engineering', 120000);",
+                    "INSERT INTO employees VALUES\n"
+                    "  (1, 'Ana', 'Engineering', 120000),\n"
+                    "  (2, 'Bo', 'Engineering', 100000),\n"
+                    "  (3, 'Cy', 'Sales', 90000);",
+    )
+    st.caption(
+        "Paste your `CREATE TABLE` statements **and** `INSERT` statements to fill "
+        "them with data. End each statement with a semicolon. That's all - no file "
+        "upload, and the tables live only for this run."
     )
     question = st.text_input("Question", placeholder="e.g. average salary per department")
     if setup_sql.strip() and question.strip():
