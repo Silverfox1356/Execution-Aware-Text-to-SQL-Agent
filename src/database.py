@@ -1,9 +1,11 @@
 """The database the agent runs its queries against.
 
-Two backends, same three methods (reset, load_schema, execute):
-  - SQLiteSandbox   : in-memory, nothing to set up. The default.
+Three backends, same handful of methods (reset, load_schema, execute):
+  - SQLiteSandbox   : in-memory, nothing to set up. The default for Gretel.
+  - FileSandbox     : an existing .sqlite file opened read-only, used for BIRD.
   - PostgresSandbox : a throwaway schema on Neon, used when DATABASE_URL is set.
 
+For the first two the query methods are identical, so they share a small base.
 Every example starts clean: reset() wipes the database, load_schema() creates that
 example's tables and rows, and execute() returns (rows, error) with one of them set
 to None. That error string is what the reflection loop reacts to.
@@ -11,6 +13,7 @@ to None. That error string is what the reflection loop reacts to.
 
 import re
 import sqlite3
+import threading
 
 import config
 
@@ -22,7 +25,46 @@ def create_sandbox():
     return SQLiteSandbox()
 
 
-class SQLiteSandbox:
+class _SqliteBackend:
+    """Shared query methods for the two SQLite-based sandboxes. Subclasses just set
+    up `self._connection` and decide what reset/load_schema mean for them."""
+
+    def _guard(self):
+        # interrupt() is safe to call from another thread and stops whatever query is
+        # running on the connection. We arm a timer before a query and cancel it after,
+        # so a runaway query raises instead of hanging forever. Returns the timer.
+        timer = threading.Timer(config.QUERY_TIMEOUT_SECONDS, self._connection.interrupt)
+        timer.start()
+        return timer
+
+    def execute(self, sql: str):
+        timer = self._guard()
+        try:
+            cursor = self._connection.execute(sql)
+            return cursor.fetchall(), None
+        except Exception as error:
+            return None, str(error)
+        finally:
+            timer.cancel()
+
+    def run_with_columns(self, sql: str):
+        # Like execute(), but also returns the column names. The web UI uses this
+        # to label the result table; the agent loop doesn't need the names.
+        timer = self._guard()
+        try:
+            cursor = self._connection.execute(sql)
+            columns = [d[0] for d in cursor.description] if cursor.description else []
+            return columns, cursor.fetchall(), None
+        except Exception as error:
+            return [], [], str(error)
+        finally:
+            timer.cancel()
+
+    def close(self):
+        self._connection.close()
+
+
+class SQLiteSandbox(_SqliteBackend):
     def __init__(self):
         self._connection = sqlite3.connect(":memory:")
 
@@ -35,25 +77,25 @@ class SQLiteSandbox:
         self._connection.executescript(setup_sql)
         self._connection.commit()
 
-    def execute(self, sql: str):
-        try:
-            cursor = self._connection.execute(sql)
-            return cursor.fetchall(), None
-        except Exception as error:
-            return None, str(error)
 
-    def run_with_columns(self, sql: str):
-        # Like execute(), but also returns the column names. The web API uses this
-        # to label the result table; the agent loop doesn't need the names.
-        try:
-            cursor = self._connection.execute(sql)
-            columns = [d[0] for d in cursor.description] if cursor.description else []
-            return columns, cursor.fetchall(), None
-        except Exception as error:
-            return [], [], str(error)
+class FileSandbox(_SqliteBackend):
+    """Runs queries against a pre-built .sqlite file, opened read-only.
 
-    def close(self):
-        self._connection.close()
+    BIRD ships each database as one big file shared by many questions, so there's
+    nothing to build or wipe - the data is already there and we never write to it.
+    reset() and load_schema() are therefore no-ops that keep the same interface the
+    agent loop expects, and read-only mode is a second line of defence behind the
+    guardrail: even a query that slipped past it can't change the file.
+    """
+
+    def __init__(self, path: str):
+        self._connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+
+    def reset(self):
+        pass
+
+    def load_schema(self, setup_sql: str):
+        pass
 
 
 def _split_columns(body: str) -> list[str]:
@@ -103,8 +145,12 @@ def value_hints(sandbox, schema: str, max_distinct: int) -> str:
     """
     lines = []
     for table, column in _text_columns(schema):
+        # Read distinct values from a bounded sample of rows, not the whole table,
+        # so this stays fast on BIRD's multi-hundred-MB databases.
         rows, error = sandbox.execute(
-            f"SELECT DISTINCT {column} FROM {table} LIMIT {max_distinct + 1}")
+            f"SELECT DISTINCT {column} FROM "
+            f"(SELECT {column} FROM {table} LIMIT {config.HINT_SCAN_ROWS}) "
+            f"LIMIT {max_distinct + 1}")
         if error or not rows:
             continue
         values = [r[0] for r in rows if r[0] is not None]

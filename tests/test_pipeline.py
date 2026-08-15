@@ -5,8 +5,11 @@ fake generator that returns canned queries, so we can pin down exactly how the l
 behaves when queries fail.
 """
 
+import sqlite3
+
+import config
 from src import agent, database
-from src.database import SQLiteSandbox
+from src.database import FileSandbox, SQLiteSandbox
 from src.dataset import Example
 
 
@@ -139,3 +142,52 @@ def test_loop_stops_early_on_first_success():
     assert result.success is True
     assert len(result.attempts) == 1
     assert generator.calls == 1  # did not waste a second generation
+
+
+def test_file_sandbox_reads_but_cannot_write(tmp_path):
+    # Build a small database file, then reopen it through the read-only FileSandbox.
+    path = tmp_path / "demo.sqlite"
+    con = sqlite3.connect(path)
+    con.executescript("CREATE TABLE t (id INT); INSERT INTO t VALUES (1), (2);")
+    con.commit()
+    con.close()
+
+    sandbox = FileSandbox(str(path))
+    rows, error = sandbox.execute("SELECT count(*) FROM t")
+    assert error is None and rows == [(2,)]
+
+    # The file is opened read-only, so a write is rejected by SQLite itself - a
+    # backstop behind the guardrail.
+    _, write_error = sandbox.execute("INSERT INTO t VALUES (3)")
+    assert write_error is not None
+    sandbox.close()
+
+
+def test_guarded_loop_refuses_write_and_escalates():
+    # With the guardrail on, a query that isn't read-only never reaches the database:
+    # it's refused, fed back as an error, and after the retries the run escalates.
+    generator = ScriptedGenerator(["DROP TABLE fruit"] * 3)
+    result = agent.run_agent(EXAMPLE, SQLiteSandbox(), generator,
+                             max_attempts=3, enforce_read_only=True)
+
+    assert result.success is False and result.escalated is True
+    assert all("rejected" in attempt.error for attempt in result.attempts)
+
+
+def test_query_timeout_interrupts_runaway_query():
+    # A runaway query (an infinite recursive CTE stands in for BIRD's accidental
+    # cross joins) is cut off and reported as an error instead of hanging forever.
+    original = config.QUERY_TIMEOUT_SECONDS
+    config.QUERY_TIMEOUT_SECONDS = 1
+    try:
+        sandbox = SQLiteSandbox()
+        sandbox.load_schema(SETUP)
+        rows, error = sandbox.execute(
+            "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) "
+            "SELECT count(*) FROM c")
+        assert rows is None and error == "interrupted"
+        # The connection still works for the next query.
+        assert sandbox.execute("SELECT qty FROM fruit WHERE id = 1")[0] == [(5,)]
+        sandbox.close()
+    finally:
+        config.QUERY_TIMEOUT_SECONDS = original

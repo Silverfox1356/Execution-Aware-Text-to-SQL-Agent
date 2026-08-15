@@ -16,3 +16,6 @@ venv/
 
 # HuggingFace dataset cache
 .cache/
+
+# BIRD Mini-Dev databases and questions (~500MB, downloaded, not committed)
+data/

@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 
 import config
-from src import database
+from src import database, guardrail
 
 
 @dataclass
@@ -31,8 +31,19 @@ class AgentResult:
     setup_failed: bool = False  # couldn't even load the example's tables
 
 
+def _execute(sandbox, sql, enforce_read_only):
+    """Run one query, but when the guardrail is on, check it first and refuse to run
+    anything that isn't a read-only SELECT. A refusal comes back as an error string,
+    so the reflection loop treats it like any other failure and asks for a fix."""
+    if enforce_read_only:
+        verdict = guardrail.inspect(sql)
+        if not verdict.ok:
+            return None, f"query rejected ({verdict.status}): {verdict.reason}"
+    return sandbox.execute(sql)
+
+
 def run_agent(example, sandbox, generator, max_attempts: int = None,
-              self_consistency_n: int = None) -> AgentResult:
+              self_consistency_n: int = None, enforce_read_only: bool = False) -> AgentResult:
     """Answer one example. Leaves the sandbox loaded with the data on the way out,
     so the caller can run the gold query against it for scoring."""
     max_attempts = max_attempts or config.MAX_ATTEMPTS
@@ -63,10 +74,10 @@ def run_agent(example, sandbox, generator, max_attempts: int = None,
     for attempt_index in range(max_attempts):
         if attempt_index == 0 and self_consistency_n > 1:
             sql, rows, error = _self_consistent_attempt(
-                example, sandbox, generator, schema, self_consistency_n)
+                example, sandbox, generator, schema, self_consistency_n, enforce_read_only)
         else:
             sql = generator.generate(example.question, schema, previous_sql, error)
-            rows, error = sandbox.execute(sql)
+            rows, error = _execute(sandbox, sql, enforce_read_only)
         result.attempts.append(Attempt(sql=sql, error=error))
 
         if error is None:
@@ -83,7 +94,7 @@ def run_agent(example, sandbox, generator, max_attempts: int = None,
     return result
 
 
-def _self_consistent_attempt(example, sandbox, generator, schema, n):
+def _self_consistent_attempt(example, sandbox, generator, schema, n, enforce_read_only=False):
     """Ask for n queries, run them all, and go with the answer most of them agree on.
     If none of them run, return the last error so the revision loop can take over."""
     candidates = generator.sample(example.question, schema, n)
@@ -92,7 +103,7 @@ def _self_consistent_attempt(example, sandbox, generator, schema, n):
     winners = {}  # result key -> (sql, rows)
     last_failure = (candidates[-1], None, "no candidate executed")
     for sql in candidates:
-        rows, error = sandbox.execute(sql)
+        rows, error = _execute(sandbox, sql, enforce_read_only)
         if error is None:
             key = _result_key(rows)
             votes[key] += 1

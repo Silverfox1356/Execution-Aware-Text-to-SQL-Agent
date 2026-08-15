@@ -29,11 +29,21 @@ OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "llama3")
 # How many times the agent may retry a query before giving up.
 MAX_ATTEMPTS = int(os.getenv("MAX_ATTEMPTS", "3"))
 
+# Kill any single query that runs longer than this. On the toy Gretel tables it
+# never matters, but BIRD has multi-hundred-MB databases where one bad generated
+# query (an accidental cross join, say) would otherwise run for hours. A query
+# this slow isn't a usable answer anyway, so we treat the timeout as a failure.
+QUERY_TIMEOUT_SECONDS = int(os.getenv("QUERY_TIMEOUT_SECONDS", "30"))
+
 # Show the model the real values of small text columns (region, status, ...) so it
 # stops guessing string literals wrong. HINT_MAX_DISTINCT caps how many distinct
 # values a column can have before we consider it too big to be worth listing.
 DATA_VALUE_HINTS = _as_bool(os.getenv("DATA_VALUE_HINTS", "true"))
 HINT_MAX_DISTINCT = int(os.getenv("HINT_MAX_DISTINCT", "20"))
+# Only look at the first this-many rows when collecting a column's distinct values.
+# On a small table it reads everything; on a BIRD table with millions of rows it
+# stops early, and a sample that size is plenty to show what a category looks like.
+HINT_SCAN_ROWS = int(os.getenv("HINT_SCAN_ROWS", "5000"))
 
 # Self-consistency: on the first try, ask for N queries, run them all, and keep the
 # answer most of them agree on. Set to 1 to turn it off (the default).
@@ -43,6 +53,15 @@ SELF_CONSISTENCY_TEMPERATURE = float(os.getenv("SELF_CONSISTENCY_TEMPERATURE", "
 # Benchmark.
 BENCHMARK_SIZE = int(os.getenv("BENCHMARK_SIZE", "100"))
 DATASET_NAME = "gretelai/synthetic_text_to_sql"
+
+# BIRD Mini-Dev: real databases with many tables. Downloaded separately (see
+# README), not committed. BIRD_DIR points at the folder holding dev_databases/
+# and the mini_dev_sqlite.json questions file.
+BIRD_DIR = os.getenv("BIRD_DIR", os.path.join(os.path.dirname(__file__),
+                                              "data", "minidev", "MINIDEV"))
+# How many tables the retriever puts in front of the model. BIRD databases top out
+# around a dozen tables, so a handful is usually enough to cover the answer.
+SCHEMA_TOP_K = int(os.getenv("SCHEMA_TOP_K", "6"))
 
 # Tacked onto output filenames so separate runs don't clobber each other.
 RUN_LABEL = os.getenv("RUN_LABEL", "").strip()

@@ -9,6 +9,9 @@ datasets>=2.19
 # Database sandbox (Postgres backend; SQLite is stdlib)
 psycopg2-binary>=2.9
 
+# Parses generated SQL to enforce read-only queries before we run them
+sqlglot>=25
+
 # Config, analysis, and plotting for the benchmark
 python-dotenv>=1.0
 pandas>=2.2
