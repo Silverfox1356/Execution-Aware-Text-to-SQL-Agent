@@ -19,9 +19,10 @@ from src.llm import SQLGenerator
 st.set_page_config(page_title="Execution-Aware Text-to-SQL", page_icon="🛠️", layout="centered")
 
 # Groq models the sidebar lets you switch between: fast-but-small vs slow-but-better.
+# (Groq retired the Llama-3.x models; the gpt-oss family is what's available now.)
 MODELS = {
-    "Llama-3.1 8B (fast)": "llama-3.1-8b-instant",
-    "Llama-3.3 70B (accurate)": "llama-3.3-70b-versatile",
+    "GPT-OSS 20B (fast)": "openai/gpt-oss-20b",
+    "GPT-OSS 120B (accurate)": "openai/gpt-oss-120b",
 }
 
 # Starter questions for the e-commerce dataset in examples/ecommerce.sql.

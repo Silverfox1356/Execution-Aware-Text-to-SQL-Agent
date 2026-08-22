@@ -263,3 +263,7 @@ tests/                  offline behavior tests
 - All tunables live in `.env`/`config.py`: `MAX_ATTEMPTS` (3), `BENCHMARK_SIZE` (100),
   `SCHEMA_TOP_K` (6), `QUERY_TIMEOUT_SECONDS` (30), `DATA_VALUE_HINTS`, `HINT_MAX_DISTINCT`.
 - `notes/`, `results/`, and `data/` (the downloaded BIRD databases) are gitignored.
+- **Model availability**: the results above were measured on `llama-3.1-8b-instant`
+  and `llama-3.3-70b-versatile`. Groq has since retired those IDs, so the code now
+  defaults to `openai/gpt-oss-20b` (set `GROQ_MODEL` to any model your key can access).
+  Re-running reproduces the *method*; the exact figures are model-specific.
