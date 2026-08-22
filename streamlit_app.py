@@ -85,7 +85,10 @@ def solve(example, max_attempts):
     """Run the agent and pull back the columns and rows for the final query."""
     sandbox = SQLiteSandbox()
     try:
-        result = agent.run_agent(example, sandbox, generator, max_attempts=max_attempts)
+        # enforce_read_only turns on the guardrail: anything that isn't a read-only
+        # SELECT is refused before it can touch the database.
+        result = agent.run_agent(example, sandbox, generator, max_attempts=max_attempts,
+                                 enforce_read_only=True)
         columns, rows, data_match = [], [], None
         if result.success:
             columns, rows, _ = sandbox.run_with_columns(result.final_sql)
@@ -109,8 +112,14 @@ with st.sidebar:
     st.subheader("Setup")
     model_label = st.selectbox("Model", list(MODELS))
     max_attempts = st.slider("Max attempts", 1, 5, config.MAX_ATTEMPTS)
+    value_hints_on = st.toggle(
+        "Data-value hints", value=config.DATA_VALUE_HINTS,
+        help="List the real values of small text columns next to the schema so the "
+             "model spells string literals right. Toggle it and re-run to see the effect.")
     st.write("**Database:** in-memory SQLite")
+    st.write("**Guardrail:** read-only (SELECT only)")
 
+config.DATA_VALUE_HINTS = value_hints_on
 config.GROQ_MODEL = MODELS[model_label]
 generator = get_generator(config.GROQ_MODEL)
 st.sidebar.caption(f"Active backend: {generator.name}")
@@ -191,6 +200,18 @@ else:
         example = Example("custom", "custom", question.strip(),
                           _schema_only(setup_sql), setup_sql, "")
 
+# An optional hint, the same idea as BIRD's "evidence": extra domain context (a
+# formula, a definition) that gets appended to the question. Great for showing how
+# much a small nudge helps on a question the model gets wrong on its own.
+hint = st.text_input(
+    "Optional hint",
+    placeholder="e.g. revenue = price × quantity; 'completed' orders only",
+    help="Extra context appended to the question, like BIRD's evidence field.")
+if example is not None and hint.strip():
+    example = Example(example.id, example.domain,
+                      f"{example.question}\n\nUseful context: {hint.strip()}",
+                      example.schema, example.setup_sql, example.gold_sql)
+
 if st.button("Run", type="primary", width="stretch", key="run", disabled=example is None):
     start = time.perf_counter()
     with st.spinner("Generating and testing SQL..."):
@@ -222,6 +243,8 @@ if last_run:
             st.code(attempt.sql, language="sql")
             if attempt.error is None:
                 st.success("Ran successfully")
+            elif "rejected" in attempt.error:
+                st.warning(f"Refused by the read-only guardrail — {attempt.error}")
             else:
                 st.error(f"Database error: {attempt.error}")
 

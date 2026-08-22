@@ -121,7 +121,10 @@ pytest
 [streamlit_app.py](streamlit_app.py) is a small browser app for the agent. Pick a
 built-in sample or paste your own `CREATE TABLE` + `INSERT` SQL, ask a question, and
 watch it work: the schema, every attempt with its database error, the final query,
-and the result table. Each run happens in a throwaway in-memory SQLite database.
+and the result table. Each run happens in a throwaway in-memory SQLite database with
+the **read-only guardrail on**, so a non-SELECT query is refused, not run. The
+sidebar lets you toggle **data-value hints** on and off, and an optional **hint**
+box mirrors BIRD's evidence - both let you watch grounding change the output live.
 
 ```bash
 streamlit run streamlit_app.py
