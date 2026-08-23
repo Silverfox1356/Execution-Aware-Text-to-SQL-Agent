@@ -42,10 +42,11 @@ question (+ evidence hint)
   valid SQL + data   (or escalate after 3 failed attempts)
 ```
 
-- **LLM**: Llama-3 8B, via either **Groq** (cloud free tier, no download) or a
-  **local Ollama** (fully offline, zero cost) - both through LangChain, both the
-  same model family. Falls back to an offline **mock** if neither is configured, so
-  the pipeline and tests always run. Pick with `LLM_PROVIDER` (`auto|groq|ollama|mock`).
+- **LLM**: a small open model whose only job is to write SQL - `openai/gpt-oss-20b`
+  on **Groq**'s free tier (no download), a local model through **Ollama** (offline,
+  zero token cost), or an offline **mock** so the tests always run. Pick with
+  `LLM_PROVIDER` (`auto|groq|ollama|mock`). The results below were measured on
+  Llama-3.1-8B, which Groq has since retired - see Notes.
 - **Read-only guardrail** ([src/guardrail.py](src/guardrail.py)): every generated
   query is parsed with SQLGlot and only a single read-only `SELECT` is allowed to
   run - writes, DDL, `PRAGMA`, `ATTACH`, and stacked statements are refused before
@@ -67,10 +68,10 @@ question (+ evidence hint)
 
 ## Why an explicit loop instead of a LangChain agent executor
 
-LangChain drives the model and prompts (`ChatOllama`), but the reflect-and-revise
-loop is written out plainly in [src/agent.py](src/agent.py) rather than delegated to
-an opaque ReAct agent executor. With a local 8B model this is more reliable and far
-easier to read, debug, and explain - which is the whole idea of "execution-aware."
+LangChain drives the model and prompts, but the reflect-and-revise loop is written
+out plainly in [src/agent.py](src/agent.py) rather than delegated to an opaque ReAct
+agent executor. With a small model this is more reliable and far easier to read,
+debug, and explain - which is the whole idea of "execution-aware."
 
 ## Setup
 
