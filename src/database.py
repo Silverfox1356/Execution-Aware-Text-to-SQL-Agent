@@ -41,7 +41,7 @@ class _SqliteBackend:
         timer = self._guard()
         try:
             cursor = self._connection.execute(sql)
-            return cursor.fetchall(), None
+            return cursor.fetchmany(config.MAX_RESULT_ROWS), None
         except Exception as error:
             return None, str(error)
         finally:
@@ -54,7 +54,7 @@ class _SqliteBackend:
         try:
             cursor = self._connection.execute(sql)
             columns = [d[0] for d in cursor.description] if cursor.description else []
-            return columns, cursor.fetchall(), None
+            return columns, cursor.fetchmany(config.MAX_RESULT_ROWS), None
         except Exception as error:
             return [], [], str(error)
         finally:

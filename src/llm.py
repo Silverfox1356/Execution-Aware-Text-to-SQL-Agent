@@ -52,6 +52,9 @@ def _first_table(schema: str) -> str:
 
 class SQLGenerator:
     def __init__(self):
+        # Running token totals, so the benchmark can estimate cost per question.
+        self.input_tokens = 0
+        self.output_tokens = 0
         self.backend = _resolve_backend()
         if self.backend == "groq":
             from langchain_groq import ChatGroq
@@ -86,6 +89,12 @@ class SQLGenerator:
             return prompts.revision_messages(question, schema, previous_sql, error)
         return prompts.generation_messages(question, schema)
 
+    def _record_usage(self, response):
+        # LangChain fills usage_metadata for backends that report it (Groq does).
+        usage = getattr(response, "usage_metadata", None) or {}
+        self.input_tokens += usage.get("input_tokens", 0)
+        self.output_tokens += usage.get("output_tokens", 0)
+
     def generate(self, question: str, schema: str, previous_sql=None, error=None) -> str:
         """One query, no randomness. Switches to the fix-it prompt after a failure."""
         system, user = self._messages(question, schema, previous_sql, error)
@@ -94,6 +103,7 @@ class SQLGenerator:
             return f"SELECT * FROM {_first_table(schema)}"
 
         response = self._model.invoke([("system", system), ("human", user)])
+        self._record_usage(response)
         return _strip_code_fence(response.content)
 
     def sample(self, question: str, schema: str, n: int) -> list[str]:
@@ -107,5 +117,6 @@ class SQLGenerator:
         candidates = []
         for _ in range(n):
             response = sampler.invoke([("system", system), ("human", user)])
+            self._record_usage(response)
             candidates.append(_strip_code_fence(response.content))
         return candidates

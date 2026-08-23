@@ -35,6 +35,18 @@ MAX_ATTEMPTS = int(os.getenv("MAX_ATTEMPTS", "3"))
 # this slow isn't a usable answer anyway, so we treat the timeout as a failure.
 QUERY_TIMEOUT_SECONDS = int(os.getenv("QUERY_TIMEOUT_SECONDS", "30"))
 
+# Cap on how many rows any query may return - a governance limit so a generated
+# query can't dump a whole table. Generous enough not to affect benchmark scoring
+# (BIRD answers are far smaller), but bounds memory and data exposure.
+MAX_RESULT_ROWS = int(os.getenv("MAX_RESULT_ROWS", "10000"))
+
+# Approximate Groq prices per 1M tokens (input, output), used only for the
+# benchmark's cost estimate. Update if Groq changes pricing.
+GROQ_PRICE_PER_MTOK = {
+    "openai/gpt-oss-20b": (0.10, 0.50),
+    "openai/gpt-oss-120b": (0.15, 0.75),
+}
+
 # Show the model the real values of small text columns (region, status, ...) so it
 # stops guessing string literals wrong. HINT_MAX_DISTINCT caps how many distinct
 # values a column can have before we consider it too big to be worth listing.

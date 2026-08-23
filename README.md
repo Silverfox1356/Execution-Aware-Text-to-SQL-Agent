@@ -61,7 +61,9 @@ question (+ evidence hint)
   (see Results).
 - **Sandbox**: in-memory SQLite for Gretel, a read-only file handle for BIRD's
   `.sqlite` databases, or Neon Postgres via `DATABASE_URL`. A per-query timeout
-  (`QUERY_TIMEOUT_SECONDS`) kills a runaway query instead of hanging the run.
+  (`QUERY_TIMEOUT_SECONDS`) kills a runaway query, and a row cap (`MAX_RESULT_ROWS`)
+  bounds how much any single query can return - a governance limit against dumping
+  a whole table.
 
 ## Why an explicit loop instead of a LangChain agent executor
 
@@ -187,8 +189,12 @@ valid, read-only SQL 100% of the time (0% unsafe queries).
    runs but computes the wrong thing. Execution-awareness is a crash guardrail, not a
    correctness mechanism.
 
-The failure breakdown is in `analyze_bird_failures.py`. Because the free Groq tier
-caps daily tokens, the default run is `n=60`; scale up with a paid tier or across days.
+Alongside execution accuracy, `benchmark_bird.py` reports **valid-SQL** and
+**unsafe-query** rates, **retries per question**, **p95 latency**, an estimated
+**dollar cost** (from token usage), and accuracy broken down by **join count** (how
+many tables the gold query touches) as well as difficulty. The failure breakdown is
+in `analyze_bird_failures.py`. Because the free Groq tier caps daily tokens, the
+default run is `n=60`; scale up with a paid tier or across days.
 
 ### Gretel synthetic set
 
@@ -261,7 +267,8 @@ tests/                  offline behavior tests
 ## Notes
 
 - All tunables live in `.env`/`config.py`: `MAX_ATTEMPTS` (3), `BENCHMARK_SIZE` (100),
-  `SCHEMA_TOP_K` (6), `QUERY_TIMEOUT_SECONDS` (30), `DATA_VALUE_HINTS`, `HINT_MAX_DISTINCT`.
+  `SCHEMA_TOP_K` (6), `QUERY_TIMEOUT_SECONDS` (30), `MAX_RESULT_ROWS` (10000),
+  `DATA_VALUE_HINTS`, `HINT_MAX_DISTINCT`.
 - `notes/`, `results/`, and `data/` (the downloaded BIRD databases) are gitignored.
 - **Model availability**: the results above were measured on `llama-3.1-8b-instant`
   and `llama-3.3-70b-versatile`. Groq has since retired those IDs, so the code now

@@ -86,6 +86,20 @@ def gold_table_names(sql):
     return {table.name.lower() for table in tree.find_all(exp.Table)}
 
 
+def cost_usd(input_tokens, output_tokens):
+    """Rough dollar cost of a question's model calls, from Groq's per-token prices."""
+    price_in, price_out = config.GROQ_PRICE_PER_MTOK.get(config.GROQ_MODEL, (0.0, 0.0))
+    return round(input_tokens / 1e6 * price_in + output_tokens / 1e6 * price_out, 6)
+
+
+def join_bucket(gold_tables):
+    """Group questions by how many tables the gold query touches, as a stand-in for
+    join complexity: 1 table (no join), 2 tables (one join), 3+ (multi-join)."""
+    if gold_tables <= 1:
+        return "1 table"
+    return "2 tables" if gold_tables == 2 else "3+ tables"
+
+
 def build_schema(question, tables, use_retrieval):
     """Return the schema string to show the model and the table names in it."""
     chosen = select_tables(question.question, tables, config.SCHEMA_TOP_K,
@@ -133,11 +147,14 @@ def run_arm(arm_name, settings, questions, generator):
                               schema, "", question.gold_sql)
 
             start = time.perf_counter()
+            tokens_before = (generator.input_tokens, generator.output_tokens)
+            gold = gold_table_names(question.gold_sql)
             record = {
                 "question_id": question.question_id,
                 "db_id": db_id,
                 "difficulty": question.difficulty,
-                "retrieved_all_gold": gold_table_names(question.gold_sql) <= chosen_names,
+                "gold_tables": len(gold),  # a proxy for join complexity
+                "retrieved_all_gold": gold <= chosen_names,
             }
             try:
                 result = run_with_retry(example, sandbox, generator, settings["max_attempts"])
@@ -162,6 +179,9 @@ def run_arm(arm_name, settings, questions, generator):
                     final_sql=result.final_sql,
                 )
 
+            spent_in = generator.input_tokens - tokens_before[0]
+            spent_out = generator.output_tokens - tokens_before[1]
+            record["cost_usd"] = cost_usd(spent_in, spent_out)
             records.append(record)
             done += 1
             if done % 25 == 0 or done == len(questions):
@@ -177,17 +197,24 @@ def summarize(df):
         d: round(scored[scored["difficulty"] == d]["correct"].mean(), 4)
         for d in DIFFICULTIES if (scored["difficulty"] == d).any()
     }
+    buckets = scored["gold_tables"].apply(join_bucket)
+    accuracy_by_joins = {
+        b: round(scored["correct"][buckets == b].mean(), 4)
+        for b in ["1 table", "2 tables", "3+ tables"] if (buckets == b).any()
+    }
     return {
         "scored": int(len(scored)),
         "errored": int(df["errored"].sum()),
         "execution_accuracy": round(scored["correct"].mean(), 4),
         "accuracy_by_difficulty": accuracy_by_difficulty,
+        "accuracy_by_join_count": accuracy_by_joins,
         "valid_sql_rate": round((ran["first_sql_status"] == "ok").mean(), 4),
         "unsafe_rate": round((ran["first_sql_status"] == "unsafe").mean(), 4),
         "invalid_rate": round((ran["first_sql_status"] == "invalid").mean(), 4),
         "retrieval_recall": round(ran["retrieved_all_gold"].mean(), 4),
         "avg_attempts": round(ran["num_attempts"].mean(), 2),
         "p95_seconds": round(ran["seconds"].quantile(0.95), 2),
+        "cost_usd": round(df["cost_usd"].sum(), 4),
     }
 
 
@@ -295,11 +322,16 @@ def main():
         s = summaries[name]
         print(f"{name:14} EX {s['execution_accuracy']*100:5.1f}%  "
               f"valid {s['valid_sql_rate']*100:4.0f}%  recall {s['retrieval_recall']*100:4.0f}%  "
-              f"attempts {s['avg_attempts']}  p95 {s['p95_seconds']}s")
+              f"attempts {s['avg_attempts']}  p95 {s['p95_seconds']}s  ${s['cost_usd']:.3f}")
     print("\n=== McNemar (is each step real?) ===")
     for step, r in steps.items():
         verdict = "significant" if r["p_value"] < 0.05 else "not significant"
         print(f"{step:28} +{r['gained']} / -{r['lost']}  p={r['p_value']}  ({verdict})")
+
+    # Accuracy by join complexity for the full agent (the last arm).
+    print(f"\n=== {ran[-1]}: accuracy by join count ===")
+    for bucket, acc in summaries[ran[-1]]["accuracy_by_join_count"].items():
+        print(f"{bucket:10} {acc*100:5.1f}%")
 
 
 if __name__ == "__main__":

@@ -174,6 +174,19 @@ def test_guarded_loop_refuses_write_and_escalates():
     assert all("rejected" in attempt.error for attempt in result.attempts)
 
 
+def test_execute_caps_rows_at_max_result_rows():
+    # The row limit is a governance guard so a query can't dump a whole table.
+    original = config.MAX_RESULT_ROWS
+    config.MAX_RESULT_ROWS = 3
+    try:
+        sandbox = SQLiteSandbox()
+        sandbox.load_schema("CREATE TABLE n (x INT); INSERT INTO n VALUES (1),(2),(3),(4),(5);")
+        rows, error = sandbox.execute("SELECT x FROM n")
+        assert error is None and len(rows) == 3
+    finally:
+        config.MAX_RESULT_ROWS = original
+
+
 def test_query_timeout_interrupts_runaway_query():
     # A runaway query (an infinite recursive CTE stands in for BIRD's accidental
     # cross joins) is cut off and reported as an error instead of hanging forever.
