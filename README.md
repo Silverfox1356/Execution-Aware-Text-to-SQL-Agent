@@ -274,3 +274,7 @@ tests/                  offline behavior tests
   and `llama-3.3-70b-versatile`. Groq has since retired those IDs, so the code now
   defaults to `openai/gpt-oss-20b` (set `GROQ_MODEL` to any model your key can access).
   Re-running reproduces the *method*; the exact figures are model-specific.
+- **Reasoning models**: gpt-oss reasons before answering, which burns tokens on a task
+  that barely needs it. `GROQ_REASONING_EFFORT=low` (the default) cuts output tokens
+  ~6x for the same SQL, keeping the agent cheap and fast - the point of using a small
+  model. For a zero-token-cost run, use the local Ollama backend instead.

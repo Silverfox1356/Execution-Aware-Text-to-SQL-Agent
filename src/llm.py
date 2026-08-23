@@ -60,12 +60,15 @@ class SQLGenerator:
             from langchain_groq import ChatGroq
 
             # max_retries handles the free tier's rate limits by backing off.
-            self._model = ChatGroq(
-                model=config.GROQ_MODEL,
-                api_key=config.GROQ_API_KEY,
-                temperature=0,
-                max_retries=5,
-            )
+            kwargs = dict(model=config.GROQ_MODEL, api_key=config.GROQ_API_KEY,
+                          temperature=0, max_retries=5)
+            # The gpt-oss models are reasoning models: left alone they spend a lot of
+            # tokens "thinking" before writing one SELECT. Writing SQL barely needs
+            # that, so we turn reasoning down to keep this a cheap, fast SQL writer.
+            # Blank the setting to omit it (e.g. for a non-reasoning model).
+            if config.GROQ_REASONING_EFFORT:
+                kwargs["reasoning_effort"] = config.GROQ_REASONING_EFFORT
+            self._model = ChatGroq(**kwargs)
         elif self.backend == "ollama":
             from langchain_ollama import ChatOllama
 

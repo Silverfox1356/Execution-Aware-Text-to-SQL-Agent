@@ -21,6 +21,10 @@ LLM_PROVIDER = os.getenv("LLM_PROVIDER", "auto").strip().lower()
 # Groq's free cloud tier. Runs Llama-3 8B with nothing to download.
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b")
+# The gpt-oss models reason before answering, which burns tokens. Writing SQL needs
+# little of that, so keep it low. Values: low | medium | high; blank to omit (use for
+# a plain non-reasoning model that rejects the parameter).
+GROQ_REASONING_EFFORT = os.getenv("GROQ_REASONING_EFFORT", "low").strip()
 
 # Local model through Ollama.
 OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://localhost:11434")
