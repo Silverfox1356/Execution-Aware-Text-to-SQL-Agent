@@ -10,7 +10,10 @@ The ablation adds one thing at a time so we can see what each is worth:
   no-retrieval : dump the full schema, one shot            (baseline)
   +retrieval   : show only the tables the retriever picks
   +value-hints : also list the real values of small columns
+  +evidence    : also hand over BIRD's per-question hint
   +repair      : also let the reflection loop fix errors   (the full agent)
+  +few-shot    : value-hints plus solved question->SQL pairs from other databases
+                 (a side lever, tested independently - a measured null here)
 
 For each pair of neighbouring arms we run a McNemar test on the per-question
 correct/wrong results, so an improvement is reported with a p-value rather than as
@@ -21,9 +24,9 @@ Usage:
   python benchmark_bird.py 20         # quick dry run
   python benchmark_bird.py all        # the full 500
 
-The default is 60 because a full four-arm run stays inside Groq's free daily token
-budget at that size - the no-retrieval arm alone puts the whole schema in every
-prompt, so a larger run needs a paid tier or several days.
+The default is 60 keeps a full run cheap on a per-token backend; the no-retrieval arm
+alone puts the whole schema in every prompt, so a much larger run costs proportionally
+more. Pick the backend and model with LLM_PROVIDER / the *_MODEL vars in .env.
 """
 
 import json
@@ -42,19 +45,22 @@ import sqlglot
 from sqlglot import expressions as exp
 
 import config
-from src import agent, bird, guardrail, llm
+from src import agent, bird, few_shot, guardrail, llm
 from src.database import FileSandbox
 from src.dataset import Example
 from src.schema_retrieval import schema_text, select_tables
 
-# Each arm turns one more thing on. Order matters: the McNemar tests compare each
-# arm against the one above it.
+# Each arm turns one more thing on. value-hints, evidence, and repair build up the
+# full agent in order; few_shot is an independent lever layered on value-hints (a
+# strong lever in the literature but a measured null here - see README), so it sits
+# beside evidence rather than in the winning path.
 ARMS = [
-    ("no-retrieval", dict(retrieval=False, value_hints=False, evidence=False, max_attempts=1)),
-    ("+retrieval",   dict(retrieval=True,  value_hints=False, evidence=False, max_attempts=1)),
-    ("+value-hints", dict(retrieval=True,  value_hints=True,  evidence=False, max_attempts=1)),
-    ("+evidence",    dict(retrieval=True,  value_hints=True,  evidence=True,  max_attempts=1)),
-    ("+repair",      dict(retrieval=True,  value_hints=True,  evidence=True,  max_attempts=3)),
+    ("no-retrieval", dict(retrieval=False, value_hints=False, evidence=False, few_shot=False, max_attempts=1)),
+    ("+retrieval",   dict(retrieval=True,  value_hints=False, evidence=False, few_shot=False, max_attempts=1)),
+    ("+value-hints", dict(retrieval=True,  value_hints=True,  evidence=False, few_shot=False, max_attempts=1)),
+    ("+few-shot",    dict(retrieval=True,  value_hints=True,  evidence=False, few_shot=True,  max_attempts=1)),
+    ("+evidence",    dict(retrieval=True,  value_hints=True,  evidence=True,  few_shot=False, max_attempts=1)),
+    ("+repair",      dict(retrieval=True,  value_hints=True,  evidence=True,  few_shot=False, max_attempts=3)),
 ]
 
 DIFFICULTIES = ["simple", "moderate", "challenging"]
@@ -86,9 +92,11 @@ def gold_table_names(sql):
     return {table.name.lower() for table in tree.find_all(exp.Table)}
 
 
-def cost_usd(input_tokens, output_tokens):
-    """Rough dollar cost of a question's model calls, from Groq's per-token prices."""
-    price_in, price_out = config.GROQ_PRICE_PER_MTOK.get(config.GROQ_MODEL, (0.0, 0.0))
+def cost_usd(input_tokens, output_tokens, model_id=None):
+    """Rough dollar cost of a question's model calls, priced for the model actually
+    in use (falls back to GROQ_MODEL if no id is given)."""
+    model_id = model_id or config.GROQ_MODEL
+    price_in, price_out = config.PRICE_PER_MTOK.get(model_id, (0.0, 0.0))
     return round(input_tokens / 1e6 * price_in + output_tokens / 1e6 * price_out, 6)
 
 
@@ -121,8 +129,9 @@ def run_with_retry(example, sandbox, generator, max_attempts, retries=4):
             time.sleep(5 * (attempt + 1))
 
 
-def run_arm(arm_name, settings, questions, generator):
-    """Run one ablation arm over every question and collect a row of facts each."""
+def run_arm(arm_name, settings, questions, generator, pool):
+    """Run one ablation arm over every question and collect a row of facts each.
+    `pool` is the full question set the few-shot retriever draws examples from."""
     config.DATA_VALUE_HINTS = settings["value_hints"]
     records = []
 
@@ -140,6 +149,14 @@ def run_arm(arm_name, settings, questions, generator):
             # BIRD ships a hint (a formula, a date-parsing rule) with each question.
             # Feeding it to the model is the intended way to use the benchmark and the
             # main lever against reasoning errors, so it's a toggle we ablate.
+            # Dynamic few-shot: append solved question->SQL examples from other
+            # databases so the model copies the pattern instead of guessing.
+            if settings["few_shot"]:
+                examples = few_shot.select_examples(
+                    question.question, question.evidence, pool, db_id, config.FEW_SHOT_K)
+                block = few_shot.format_examples(examples)
+                if block:
+                    schema = f"{schema}\n\n{block}"
             question_text = question.question
             if settings["evidence"] and question.evidence:
                 question_text = f"{question.question}\n\nUseful context: {question.evidence}"
@@ -181,7 +198,13 @@ def run_arm(arm_name, settings, questions, generator):
 
             spent_in = generator.input_tokens - tokens_before[0]
             spent_out = generator.output_tokens - tokens_before[1]
-            record["cost_usd"] = cost_usd(spent_in, spent_out)
+            # Store raw token counts, not just the priced cost, so a run can be
+            # re-priced at any rate afterwards. This matters when the model is served
+            # on a dedicated (per-GPU-minute) endpoint, where the per-token cost we
+            # report for the CV is the model's serverless market rate, not the GPU rent.
+            record["input_tokens"] = spent_in
+            record["output_tokens"] = spent_out
+            record["cost_usd"] = cost_usd(spent_in, spent_out, generator.model_id)
             records.append(record)
             done += 1
             if done % 25 == 0 or done == len(questions):
@@ -280,9 +303,11 @@ def main():
     size = parse_size(sys.argv)
     arms = parse_arms(sys.argv)
 
-    questions = bird.load_questions()
-    if size is not None:
-        questions = stratified_subset(questions, size)
+    # The full question set doubles as the few-shot example pool; the subset is what
+    # we actually score. Drawing examples from the full pool (minus the same database)
+    # gives the retriever more to work with than the scored subset alone.
+    pool = bird.load_questions()
+    questions = stratified_subset(pool, size) if size is not None else pool
 
     generator = llm.SQLGenerator()
     mix = {d: sum(q.difficulty == d for q in questions) for d in DIFFICULTIES}
@@ -294,7 +319,7 @@ def main():
 
     frames, summaries = {}, {}
     for arm_name, settings in arms:
-        df = run_arm(arm_name, settings, questions, generator)
+        df = run_arm(arm_name, settings, questions, generator, pool)
         df["arm"] = arm_name
         frames[arm_name] = df
         summaries[arm_name] = summarize(df)

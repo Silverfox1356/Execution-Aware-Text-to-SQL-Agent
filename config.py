@@ -14,8 +14,9 @@ def _as_bool(value: str) -> bool:
 # Database sandbox. Empty DATABASE_URL means "use local SQLite".
 DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 
-# Which model backend to use: "auto", "groq", "ollama", or "mock".
-# "auto" uses Groq if there's an API key, then a local Ollama, then the mock.
+# Which model backend to use: "auto", "groq", "together", "deepinfra", "ollama",
+# or "mock". "auto" uses Groq if there's an API key, then a local Ollama, then the
+# mock. "together" and "deepinfra" are explicit-only (paid tiers).
 LLM_PROVIDER = os.getenv("LLM_PROVIDER", "auto").strip().lower()
 
 # Groq's free cloud tier. Runs Llama-3 8B with nothing to download.
@@ -25,6 +26,25 @@ GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b")
 # little of that, so keep it low. Values: low | medium | high; blank to omit (use for
 # a plain non-reasoning model that rejects the parameter).
 GROQ_REASONING_EFFORT = os.getenv("GROQ_REASONING_EFFORT", "low").strip()
+
+# Together AI (cloud, prepaid). Hosts the real open-weight Llama-3.1-8B-Instruct,
+# which Groq retired. Non-reasoning, so no reasoning_effort and no reasoning-token
+# burn. Needs a key with prepaid credit from https://api.together.xyz. Verify the
+# exact model id on Together's models page; the Turbo build is the cheap default.
+TOGETHER_API_KEY = os.getenv("TOGETHER_API_KEY", "").strip()
+TOGETHER_MODEL = os.getenv("TOGETHER_MODEL", "meta-llama/Meta-Llama-3.1-8B-Instruct-Turbo")
+
+# DeepInfra (cloud, prepaid but with free signup credit). Unlike Groq and Together,
+# it still serves the real open-weight Llama-3.1-8B-Instruct - the exact model behind
+# the 25->43 EX record - on a cheap per-token serverless tier ($0.02/$0.04 per Mtok).
+# OpenAI-compatible, so we drive it through langchain-openai's ChatOpenAI, no extra
+# package. Get a key at https://deepinfra.com; set LLM_PROVIDER=deepinfra.
+DEEPINFRA_API_KEY = os.getenv("DEEPINFRA_API_KEY", "").strip()
+# Qwen2.5-7B-Instruct: a small, plain (non-reasoning) model that's cheap and reliably
+# served - a clean barebones base to specialize into a text-to-SQL agent via the
+# levers. Swap for Qwen/Qwen2.5-Coder-7B-Instruct to lean harder into code.
+DEEPINFRA_MODEL = os.getenv("DEEPINFRA_MODEL", "Qwen/Qwen2.5-7B-Instruct")
+DEEPINFRA_BASE_URL = os.getenv("DEEPINFRA_BASE_URL", "https://api.deepinfra.com/v1/openai")
 
 # Local model through Ollama.
 OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://localhost:11434")
@@ -44,11 +64,16 @@ QUERY_TIMEOUT_SECONDS = int(os.getenv("QUERY_TIMEOUT_SECONDS", "30"))
 # (BIRD answers are far smaller), but bounds memory and data exposure.
 MAX_RESULT_ROWS = int(os.getenv("MAX_RESULT_ROWS", "10000"))
 
-# Approximate Groq prices per 1M tokens (input, output), used only for the
-# benchmark's cost estimate. Update if Groq changes pricing.
-GROQ_PRICE_PER_MTOK = {
+# Approximate prices per 1M tokens (input, output), used only for the benchmark's
+# cost estimate. Keyed by the provider's model id. Update if a provider reprices.
+PRICE_PER_MTOK = {
     "openai/gpt-oss-20b": (0.10, 0.50),
     "openai/gpt-oss-120b": (0.15, 0.75),
+    "meta-llama/Meta-Llama-3.1-8B-Instruct-Turbo": (0.18, 0.18),
+    "meta-llama/Meta-Llama-3.1-8B-Instruct": (0.02, 0.04),  # DeepInfra serverless
+    "Qwen/Qwen2.5-7B-Instruct": (0.04, 0.10),               # DeepInfra serverless
+    "Qwen/Qwen2.5-Coder-7B-Instruct": (0.04, 0.10),         # DeepInfra serverless
+    "Qwen/Qwen3.5-9B": (0.17, 0.25),                        # Together serverless (FP8)
 }
 
 # Show the model the real values of small text columns (region, status, ...) so it
@@ -78,6 +103,10 @@ BIRD_DIR = os.getenv("BIRD_DIR", os.path.join(os.path.dirname(__file__),
 # How many tables the retriever puts in front of the model. BIRD databases top out
 # around a dozen tables, so a handful is usually enough to cover the answer.
 SCHEMA_TOP_K = int(os.getenv("SCHEMA_TOP_K", "6"))
+
+# How many solved question->SQL examples the few-shot retriever shows the model.
+# A handful is enough to convey the pattern without bloating the prompt.
+FEW_SHOT_K = int(os.getenv("FEW_SHOT_K", "3"))
 
 # Tacked onto output filenames so separate runs don't clobber each other.
 RUN_LABEL = os.getenv("RUN_LABEL", "").strip()

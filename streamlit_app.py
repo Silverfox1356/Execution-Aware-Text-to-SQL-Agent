@@ -15,11 +15,13 @@ from src import agent, dataset
 from src.database import SQLiteSandbox
 from src.dataset import Example, _schema_only
 from src.llm import SQLGenerator
+from src import llm
 
 st.set_page_config(page_title="Execution-Aware Text-to-SQL", page_icon="🛠️", layout="centered")
 
-# Groq models the sidebar lets you switch between: fast-but-small vs slow-but-better.
-# (Groq retired the Llama-3.x models; the gpt-oss family is what's available now.)
+# Model choices for the Groq backend (gpt-oss family; Groq retired Llama-3.x). Only
+# shown when the backend resolves to groq - other backends take their model from .env
+# (e.g. LLM_PROVIDER=together -> Qwen3.5-9B, the project's current base model).
 MODELS = {
     "GPT-OSS 20B (fast)": "openai/gpt-oss-20b",
     "GPT-OSS 120B (accurate)": "openai/gpt-oss-120b",
@@ -109,9 +111,15 @@ def use_question(text):
 st.title("Execution-Aware Text-to-SQL")
 st.caption("Watch the agent write SQL, run it against a database, and fix its own mistakes.")
 
+backend = llm._resolve_backend()
+
 with st.sidebar:
     st.subheader("Setup")
-    model_label = st.selectbox("Model", list(MODELS))
+    # The model picker only does anything on the Groq backend; on together/deepinfra/
+    # ollama the model comes from .env, so hide the dead control there.
+    if backend == "groq":
+        model_label = st.selectbox("Model", list(MODELS))
+        config.GROQ_MODEL = MODELS[model_label]
     max_attempts = st.slider("Max attempts", 1, 5, config.MAX_ATTEMPTS)
     value_hints_on = st.toggle(
         "Data-value hints", value=config.DATA_VALUE_HINTS,
@@ -121,11 +129,8 @@ with st.sidebar:
     st.write("**Guardrail:** read-only (SELECT only)")
 
 config.DATA_VALUE_HINTS = value_hints_on
-config.GROQ_MODEL = MODELS[model_label]
-generator = get_generator(config.GROQ_MODEL)
+generator = get_generator(config.GROQ_MODEL if backend == "groq" else config.LLM_PROVIDER)
 st.sidebar.caption(f"Active backend: {generator.name}")
-if generator.backend != "groq":
-    st.sidebar.caption("The model picker only affects the Groq backend.")
 st.sidebar.divider()
 st.sidebar.caption(
     "Every run happens in a throwaway database that's created for the request "

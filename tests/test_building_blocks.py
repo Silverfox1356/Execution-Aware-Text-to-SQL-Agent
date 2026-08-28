@@ -59,3 +59,40 @@ def test_retrieval_splits_snake_case_column_names():
 def test_retrieval_returns_top_k_even_without_overlap():
     picked = select_tables("xyzzy foobar", TABLES, top_k=3)
     assert len(picked) == 3  # falls back to schema order rather than returning nothing
+
+
+from dataclasses import dataclass
+
+from src import few_shot
+
+
+@dataclass
+class _Ex:
+    db_id: str
+    question: str
+    evidence: str
+    gold_sql: str
+
+
+POOL = [
+    _Ex("sales", "total revenue per product category", "", "SELECT category, SUM(price) FROM p GROUP BY category"),
+    _Ex("sales", "top 5 customers by amount spent", "", "SELECT name FROM c ORDER BY spent DESC LIMIT 5"),
+    _Ex("school", "average score per district", "", "SELECT district, AVG(score) FROM s GROUP BY district"),
+]
+
+
+def test_few_shot_skips_the_same_database():
+    # Querying the 'sales' database must not retrieve 'sales' examples (leakage guard).
+    picked = few_shot.select_examples("revenue per category", "", POOL,
+                                      current_db_id="sales", k=3)
+    assert all(ex.db_id != "sales" for ex in picked)
+
+
+def test_few_shot_ranks_relevant_examples_first():
+    picked = few_shot.select_examples("average score per district", "", POOL,
+                                      current_db_id="sales", k=1)
+    assert picked and picked[0].db_id == "school"
+
+
+def test_few_shot_format_is_empty_without_examples():
+    assert few_shot.format_examples([]) == ""
