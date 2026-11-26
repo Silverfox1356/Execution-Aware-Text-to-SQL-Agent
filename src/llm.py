@@ -67,7 +67,8 @@ class SQLGenerator:
 
             # max_retries handles the free tier's rate limits by backing off.
             kwargs = dict(model=config.GROQ_MODEL, api_key=config.GROQ_API_KEY,
-                          temperature=0, max_retries=5)
+                          temperature=0, max_retries=5,
+                          timeout=config.LLM_TIMEOUT_SECONDS)
             # The gpt-oss models are reasoning models: left alone they spend a lot of
             # tokens "thinking" before writing one SELECT. Writing SQL barely needs
             # that, so we turn reasoning down to keep this a cheap, fast SQL writer.
@@ -92,6 +93,7 @@ class SQLGenerator:
                 api_key=config.TOGETHER_API_KEY,
                 temperature=0,
                 max_retries=5,
+                timeout=config.LLM_TIMEOUT_SECONDS,
                 extra_body=extra_body,
             )
         elif self.backend == "deepinfra":
@@ -106,6 +108,7 @@ class SQLGenerator:
                 base_url=config.DEEPINFRA_BASE_URL,
                 temperature=0,
                 max_retries=5,
+                timeout=config.LLM_TIMEOUT_SECONDS,
             )
         elif self.backend == "ollama":
             from langchain_ollama import ChatOllama

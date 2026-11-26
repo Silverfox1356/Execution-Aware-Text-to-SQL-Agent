@@ -44,7 +44,10 @@ def inspect(sql: str) -> GuardrailResult:
     """Decide whether `sql` is safe to run: one statement, read-only, nothing else."""
     try:
         statements = sqlglot.parse(sql, dialect="sqlite")
-    except sqlglot.errors.ParseError as error:
+    # A TokenError (an unclosed quote, say) fails before parsing even starts. It's
+    # still just broken SQL, so it gets the same "invalid" verdict and the loop can
+    # ask for a fix, instead of escaping and crashing the whole question.
+    except (sqlglot.errors.ParseError, sqlglot.errors.TokenError) as error:
         return GuardrailResult("invalid", f"couldn't parse the SQL: {error}")
 
     statements = [s for s in statements if s is not None]

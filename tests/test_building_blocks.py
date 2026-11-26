@@ -36,6 +36,13 @@ def test_guardrail_flags_unparseable_sql_as_invalid():
     assert guardrail.inspect("this is not sql at all").status == "invalid"
 
 
+def test_guardrail_flags_unclosed_quote_as_invalid():
+    # An unescaped apostrophe fails in SQLGlot's tokenizer, before the parser. It
+    # used to escape as an exception and knock the question out of the benchmark.
+    sql = "SELECT COUNT(*) FROM event WHERE event_name = 'Women's Soccer'"
+    assert guardrail.inspect(sql).status == "invalid"
+
+
 TABLES = [
     Table("customers", ["customer_id", "name", "city"], "CREATE TABLE customers"),
     Table("products", ["product_id", "name", "category", "price"], "CREATE TABLE products"),
@@ -96,3 +103,30 @@ def test_few_shot_ranks_relevant_examples_first():
 
 def test_few_shot_format_is_empty_without_examples():
     assert few_shot.format_examples([]) == ""
+
+
+from benchmark_bird import stratified_subset
+
+
+@dataclass
+class _Q:
+    question_id: int
+    db_id: str
+    difficulty: str
+
+
+# Sorted by database like the real questions file: 40 'a', 40 'b', 20 'c'.
+QUESTIONS = [_Q(i, db, ["simple", "moderate"][i % 2])
+             for i, db in enumerate(["a"] * 40 + ["b"] * 40 + ["c"] * 20)]
+
+
+def test_subset_has_exact_size_and_reaches_every_database():
+    subset = stratified_subset(QUESTIONS, 10)
+    assert len(subset) == 10
+    assert {q.db_id for q in subset} == {"a", "b", "c"}
+    assert sum(q.db_id == "a" for q in subset) == 4  # proportional: 40% of 10
+
+
+def test_subset_is_the_same_on_every_call():
+    # Every arm must score the same questions, or the paired McNemar test breaks.
+    assert stratified_subset(QUESTIONS, 10) == stratified_subset(QUESTIONS, 10)

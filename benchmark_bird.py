@@ -32,6 +32,7 @@ more. Pick the backend and model with LLM_PROVIDER / the *_MODEL vars in .env.
 import json
 import math
 import os
+import random
 import sys
 import time
 from collections import defaultdict
@@ -65,21 +66,40 @@ ARMS = [
 
 DIFFICULTIES = ["simple", "moderate", "challenging"]
 
+# Fixed once, never tuned: picking whichever seed gives the best score would be a
+# quiet way of overfitting the benchmark.
+SAMPLE_SEED = 42
 
-def stratified_subset(questions, n):
-    """Take n questions while keeping the simple/moderate/challenging mix, so a
-    small run still looks like the full set. Deterministic - no random sampling."""
+
+def stratified_subset(questions, n, seed=SAMPLE_SEED):
+    """Take a random n questions that keep the full set's mix of databases and
+    difficulties, so a small run still looks like the whole benchmark.
+
+    The questions file is sorted by database, so taking the first few of each
+    difficulty (what this used to do) only ever reached 3 of the 11 databases. Here
+    every (database, difficulty) cell gets its proportional share, rounded with the
+    largest-remainder rule so the shares add up to exactly n, and the questions
+    inside a cell are drawn at random. The fixed seed means every run, and every arm
+    of a run, scores the same questions, which the paired McNemar test relies on."""
     if n >= len(questions):
         return questions
-    by_difficulty = defaultdict(list)
+    cells = defaultdict(list)
     for question in questions:
-        by_difficulty[question.difficulty].append(question)
+        cells[(question.db_id, question.difficulty)].append(question)
 
+    keys = sorted(cells)
+    quotas = {key: n * len(cells[key]) / len(questions) for key in keys}
+    takes = {key: math.floor(quotas[key]) for key in keys}
+    # Hand the seats lost to rounding down to the cells with the largest remainders.
+    by_remainder = sorted(keys, key=lambda key: quotas[key] - takes[key], reverse=True)
+    for key in by_remainder[:n - sum(takes.values())]:
+        takes[key] += 1
+
+    rng = random.Random(seed)
     subset = []
-    for difficulty, group in by_difficulty.items():
-        take = round(n * len(group) / len(questions))
-        subset.extend(group[:take])
-    return subset
+    for key in keys:
+        subset.extend(rng.sample(cells[key], takes[key]))
+    return sorted(subset, key=lambda question: question.question_id)
 
 
 def gold_table_names(sql):

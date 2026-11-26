@@ -50,6 +50,11 @@ DEEPINFRA_BASE_URL = os.getenv("DEEPINFRA_BASE_URL", "https://api.deepinfra.com/
 OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://localhost:11434")
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "llama3")
 
+# Give up on a single model call that hasn't answered after this long. Without it a
+# dropped connection leaves the client waiting forever (a 500-question run once sat
+# stalled for hours on one call); with it the call raises and the benchmark retries.
+LLM_TIMEOUT_SECONDS = int(os.getenv("LLM_TIMEOUT_SECONDS", "60"))
+
 # How many times the agent may retry a query before giving up.
 MAX_ATTEMPTS = int(os.getenv("MAX_ATTEMPTS", "3"))
 
